@@ -36,7 +36,7 @@ const INITIAL_PLAYERS = [
   'Steven Stahl',
   'Thorsten Wittich',
   'Tobi Kranz',
-  'Andre Jung',
+  'Michael Schürkes',
   'Klaus Pinger',
 ];
 
