@@ -4,7 +4,8 @@
  */
 import logo from "./assets/logo.png";
 import { useState, useEffect } from 'react';
-import { db } from "./firebase";
+import { db, auth } from "./firebase";
+import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   getDocs,
@@ -46,6 +47,9 @@ interface MatchdayScores {
 interface Matchday {
   date: string; // YYYY-MM-DD
   scores: MatchdayScores;
+  participants?: string[];
+  source?: string;
+  id?: string;
 }
 
 interface PlayerStats {
@@ -68,7 +72,21 @@ export default function App() {
 >('leaderboard');
 const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
 
-const ADMIN_PASSWORD = "dch24";
+const loginAdmin = async (after: () => void) => {
+  const email = window.prompt('Firebase Admin-E-Mail'); if (!email) return;
+  const password = window.prompt('Firebase Passwort'); if (!password) return;
+  try { await signInWithEmailAndPassword(auth,email,password); setIsAdminUnlocked(true); after(); }
+  catch { window.alert('Anmeldung fehlgeschlagen'); }
+};
+useEffect(()=>onAuthStateChanged(auth,u=>setIsAdminUnlocked(!!u)),[]);
+  const [testView,setTestView]=useState(false);
+  const [testMembers,setTestMembers]=useState<string[]>([]);
+  const [testDays,setTestDays]=useState<Matchday[]>([]);
+  const [testError,setTestError]=useState(false);
+  const [season, setSeason] = useState(new Date().getFullYear().toString());
+  const [members, setMembers] = useState<string[]>(INITIAL_PLAYERS);
+  const [appDays, setAppDays] = useState<Matchday[]>([]);
+  const [syncWarning, setSyncWarning] = useState(false);
   const [events, setEvents] = useState<EventItem[]>([]);
 
 const [matchdays, setMatchdays] = useState<Matchday[]>([]);
@@ -130,7 +148,24 @@ useEffect(() => {
   };
 
   loadData();
+  const refresh = async () => {
+    try {
+      const [people, days] = await Promise.all([getDocs(collection(db,"leagueMembers")),getDocs(collection(db,"leagueMatchdays"))]);
+      setMembers([...new Set([...INITIAL_PLAYERS,...people.docs.map(d=>String(d.data().name)).filter(Boolean)])]);
+      setAppDays(days.docs.map(d=>({...d.data(),id:d.id} as Matchday)));
+      setSyncWarning(false);
+    } catch { setSyncWarning(true); }
+  };
+  void refresh();
+  const timer = window.setInterval(refresh, 30000);
+  return () => window.clearInterval(timer);
 }, []);
+  useEffect(()=>{
+    if(!isAdminUnlocked || !testView){setTestDays([]);setTestMembers([]);return;}
+    let cancelled=false;
+    const refreshTest=async()=>{try{const [people,days]=await Promise.all([getDocs(collection(db,"leagueTestMembers")),getDocs(collection(db,"leagueTestMatchdays"))]);if(cancelled)return;setTestMembers(people.docs.map(d=>String(d.data().name)));setTestDays(days.docs.map(d=>({...d.data(),id:d.id} as Matchday)));setTestError(false);}catch{if(!cancelled)setTestError(true);}};
+    void refreshTest();const timer=window.setInterval(refreshTest,10000);return()=>{cancelled=true;window.clearInterval(timer);};
+  },[isAdminUnlocked,testView]);
   // Helfer: Benachrichtigung anzeigen
   const showToast = (
     message: string,
@@ -162,6 +197,8 @@ useEffect(() => {
   // Spieltag sichern
 // Spieltag sichern
 const handleSaveMatchday = async () => {
+  if (!auth.currentUser) { showToast("Bitte anmelden", "error"); return; }
+  if (appDays.some(m=>m.date===selectedDate)) { showToast("Spieltag wurde bereits aus der App übertragen.","error"); return; }
   // Überprüfen, ob mindestens ein Spieler Punkte eingetragen hat (> 0)
   const hasPoints = Object.values(adminScores).some(
     (score) => score > 0
@@ -210,7 +247,7 @@ const handleSaveMatchday = async () => {
     // Formular zurücksetzen
     const resetScores: MatchdayScores = {};
 
-    INITIAL_PLAYERS.forEach((p) => {
+    members.forEach((p) => {
       resetScores[p] = 0;
     });
 
@@ -232,7 +269,7 @@ const handleSaveMatchday = async () => {
   const handleLoadMatchdayToEdit = (matchday: Matchday) => {
     setSelectedDate(matchday.date);
     const scoresWithDefaults = { ...adminScores };
-    INITIAL_PLAYERS.forEach((p) => {
+    members.forEach((p) => {
       scoresWithDefaults[p] = matchday.scores[p] || 0;
     });
     setAdminScores(scoresWithDefaults);
@@ -254,19 +291,20 @@ const handleSaveMatchday = async () => {
 
   // 1. Anzahl stattgefundener Spieltage gesamt
   // Ein Spieltag zählt als stattgefunden, wenn mindestens für einen Spieler ein Wert > 0 hinterlegt wurde.
-  const listActiveMatchdays = matchdays.filter((m) => {
-    return Object.values(m.scores).some((score) => score > 0);
-  });
+  const viewingTest=isAdminUnlocked && testView;
+  const listActiveMatchdays = (viewingTest?testDays:[...matchdays.filter(m=>!appDays.some(a=>a.date===m.date)),...appDays]).filter((m) => {
+    return m.date.startsWith(season+'-') && (m.source==='app' || Object.values(m.scores).some((score) => score > 0));
+  }).sort((a,b)=>b.date.localeCompare(a.date));
   const totalMatchdaysNum = listActiveMatchdays.length;
 
   // 2. Statistiken pro Spieler aggregieren
-  const playerStatsList: PlayerStats[] = INITIAL_PLAYERS.map((playerName) => {
+  const playerStatsList: PlayerStats[] = (viewingTest?testMembers:members).map((playerName) => {
     let totalPoints = 0;
     let participations = 0;
 
     listActiveMatchdays.forEach((m) => {
       const pScore = m.scores[playerName] || 0;
-      if (pScore > 0) {
+      if (m.participants ? m.participants.includes(playerName) : pScore > 0) {
         totalPoints += pScore;
         participations += 1;
       }
@@ -352,6 +390,11 @@ const handleSaveMatchday = async () => {
         </div>
       </header>
 
+      <div className="max-w-md mx-auto w-full p-3 flex gap-3 items-center"><label htmlFor="season">Saison</label><select id="season" className="bg-slate-800 p-2 rounded" value={season} onChange={e=>setSeason(e.target.value)}>{[...new Set(["2026","2027",new Date().getFullYear().toString(),...matchdays.map(m=>m.date.slice(0,4)),...appDays.map(m=>m.date.slice(0,4)),...testDays.map(m=>m.date.slice(0,4))])].sort().reverse().map(y=><option key={y}>{y}</option>)}</select></div>
+      {isAdminUnlocked && <button className="p-2 text-amber-300" onClick={()=>{setTestView(!testView);setActiveTab("leaderboard");}}> {viewingTest?"Zur Live-Rangliste":"Testwertung öffnen"}</button>}
+      {viewingTest && <p className="text-center text-amber-300 font-bold">TESTWERTUNG – keine offiziellen Punkte {testError?"(Abruf fehlgeschlagen)":""}</p>}
+      {isAdminUnlocked && <button className="p-2 text-xs text-slate-300" onClick={()=>{setTestView(false);void signOut(auth);setActiveTab("leaderboard");}}>Admin abmelden</button>}
+      {syncWarning && <p className="text-center text-amber-300 text-xs p-2">App-Daten derzeit nicht verfügbar.</p>}
       {/* Tab-Navigation / Hauptmenü */}
       <div className="bg-slate-900/90 border-b border-slate-800/80 sticky top-[73px] z-20 backdrop-blur-md">
         <div className="max-w-md mx-auto grid grid-cols-2 p-1.5 gap-1.5">
@@ -369,7 +412,7 @@ const handleSaveMatchday = async () => {
           </button>
 
           <button
-  onClick={() => setActiveTab('events')}
+  onClick={() => {setTestView(false);setActiveTab('events');}}
   className={`py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-bold text-sm tracking-wide transition-all duration-200 ${
     activeTab === 'events'
       ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/30'
@@ -382,19 +425,13 @@ const handleSaveMatchday = async () => {
           <button
             id="tab-admin-btn"
             onClick={() => {
+              setTestView(false);
               if (isAdminUnlocked) {
                 setActiveTab('admin');
                 return;
               }
             
-              const password = window.prompt('Bitte Admin-Passwort eingeben:');
-            
-              if (password === ADMIN_PASSWORD) {
-                setIsAdminUnlocked(true);
-                setActiveTab('admin');
-              } else if (password !== null) {
-                window.alert('Falsches Passwort');
-              }
+              void loginAdmin(()=>setActiveTab('admin'));
             }}
             className={`py-3 px-4 rounded-xl flex items-center justify-center gap-2 font-bold text-sm tracking-wide transition-all duration-200 uppercase ${
               activeTab === 'admin'
@@ -524,7 +561,7 @@ const handleSaveMatchday = async () => {
                 <div className="space-y-2">
                   {listActiveMatchdays.map((m) => (
                     <div
-                      key={m.date}
+                      key={m.id || m.date}
                       className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center hover:bg-slate-800/30 transition-colors"
                     >
                       <div className="flex items-center gap-2">
@@ -535,19 +572,13 @@ const handleSaveMatchday = async () => {
                       </div>
                       <button
                         onClick={() => {
+                          if (m.source === "app") { window.alert("App-Spieltag: Korrektur über die Trainings-App erforderlich."); return; }
                           if (isAdminUnlocked) {
                             handleLoadMatchdayToEdit(m);
                             return;
                           }
                         
-                          const password = window.prompt('Bitte Admin-Passwort eingeben:');
-                        
-                          if (password === ADMIN_PASSWORD) {
-                            setIsAdminUnlocked(true);
-                            handleLoadMatchdayToEdit(m);
-                          } else if (password !== null) {
-                            window.alert('Falsches Passwort');
-                          }
+                          void loginAdmin(()=>handleLoadMatchdayToEdit(m));
                         }}
                         className="text-[10px] uppercase font-black tracking-wider text-slate-400 hover:text-blue-400 flex items-center gap-1 bg-slate-800/80 px-2.5 py-1.5 rounded-lg border border-slate-800/60"
                       >
@@ -632,7 +663,7 @@ const handleSaveMatchday = async () => {
               </h3>
 
               <div className="space-y-2.5">
-                {INITIAL_PLAYERS.map((player) => {
+                {members.map((player) => {
                   const val = adminScores[player] || 0;
                   return (
                     <div

@@ -1,0 +1,19 @@
+# Freitagsliga 1.2 – Integrationstest (Stand 01.12.2026)
+
+**Vorab:** Die neue App startet standardmäßig mit Übertragungsziel TEST. Keine produktive Datenbank wurde verändert. Die App-Spiellogik und 13 vorhandenen Mitglieder stammen unverändert aus 1.1.1. Die App-ID bleibt gleich; mit gleicher Signatur aktualisieren, nicht deinstallieren. Android Studio: APK bauen und auf Tablet testen.
+
+## Reihenfolge
+1. In Firebase Console Projekt freitags-liga öffnen. Vorhandene Firestore-Regeln sichern und prüfen. Nicht blind ersetzen. Authentication > Sign-in method: E-Mail/Passwort aktivieren; ein dediziertes Administratorkonto anlegen. UID kopieren, keine Passwörter teilen.
+2. Die vier Collection-Regeln aus firestore.rules.example im Website-Paket mit dem bestehenden Regelwerk zusammenführen. Platzhalter durch UID ersetzen. Breite erlaubende Regeln können den Schutz umgehen; vor Veröffentlichung mit Emulator/Rules Playground prüfen. Test-Collections nur für Administrator lesbar und beschreibbar, Live-Collections öffentlich lesbar, nur Administrator beschreibbar. Alte matchdays und events erhalten und Schreibrechte gesondert absichern.
+3. Website-Projekt in separatem Git-Branch testen (Vercel Preview). npm ci && npm run build. Nicht sofort Production ersetzen. Die Vorschau verwendet dasselbe Firebase-Projekt, aber eine separate Testwertung.
+4. App: Website-Synchronisierung > Ziel TEST > Website-Zugang einrichten. Admin-E-Mail und Passwort ausschließlich auf Tablet eingeben. Die App speichert verschlüsselten Refresh-Token im Android Keystore-gestützten Speicher; kein Passwort wird gespeichert. Status aktualisieren, bis Synchronisiert erscheint.
+5. App-Einstellungen > Testmodus an. Einen Testspieltag mit Mitgliedern und einem Gast durchführen, abschließen. Website: Admin-Bereich anmelden, Testwertung öffnen, passendes Kalenderjahr auswählen. Testspieltage zählen nicht zur öffentlichen Rangliste. Ein Mitglied mit null Siegen muss eine Teilnahme erhalten; Gast und Siege gegen Gäste dürfen nicht zählen.
+6. Erneut synchronisieren: keine Verdoppelung, da UUID des Spieltags unverändert bleibt. Ergebnis korrigieren, erneut vergleichen. WLAN ausschalten, Testspieltag abschließen, WLAN einschalten und App offen lassen: innerhalb von ca. 60 Sekunden erneuter Versuch. App beenden und neu öffnen: gespeicherte Anmeldung und erneuter Versuch prüfen.
+7. Neue Vereinsmitglieder werden bei Ziel TEST in die Test-Mitgliederliste übertragen. Testmodus verhindert die Anlage regulärer Mitglieder; zum Test nur ein tatsächlich gewünschtes neues Mitglied außerhalb des Testmodus anlegen (es bleibt lokal erhalten und würde später auch LIVE synchronisiert). Keine fiktiven Vereinsmitglieder in der produktiven App anlegen.
+8. Vor LIVE-Abnahme Namensabgleich und bestehende manuelle Spieltage prüfen. Live-Modus explizit aktivieren, Testmodus ausschalten. Nur reguläre abgeschlossene Spieltage ab 01.01.2027 werden übertragen. Bei gleichem Datum blendet die Website einen manuellen Spieltag zugunsten der App-Spieltage aus, löscht ihn jedoch nicht. Nur ein Tablet als Schreibquelle verwenden.
+
+## Grenzen
+- Wiederholung bei geöffnetem/aktivem Programm und beim Neustart, keine Android-Hintergrundaufgabe.
+- Synchronisierung überträgt den gesamten relevanten lokalen Bestand erneut; keine Mehrgeräte-Konfliktlösung. Spieler-Mapping noch namensbasiert; Umbenennung/Deaktivierung nicht Bestandteil dieses Schritts.
+- Abgeschlossene Spieltage einschließlich Testspieltage können korrigiert, aber nicht aus der App gelöscht werden, damit keine verwaisten Cloud-Einträge entstehen. Testdaten bei Bedarf separat durch berechtigten Firebase-Administrator entfernen.
+- Vollständige Android-Kompilierung mangels SDK/Gradle hier nicht möglich; npm ci offline mangels Cache fehlgeschlagen. TypeScript-Syntaxprüfung und Java-Spielplan-Test bestanden. Keine echte Anmeldung oder Firebase-Übertragung getestet.
